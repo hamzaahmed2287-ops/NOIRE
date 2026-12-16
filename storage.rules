@@ -1,0 +1,47 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && request.auth.token.role == "super_admin";
+    }
+
+    // التحقق من أن الملف صورة صالحة وحجمها أقل من 5 ميجابايت
+    function isValidImage() {
+      return request.resource != null
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|avif)');
+    }
+
+    // 1. صور المنتجات: قراءة عامة للمتجر، ورفع وتعديل وحذف للمشرف فقط
+    match /products/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSuperAdmin() && isValidImage();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. صور إعدادات المتجر (اللوجو والبانرات): قراءة عامة، ورفع للمشرف فقط
+    match /settings/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSuperAdmin() && isValidImage();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 3. صور إثباتات الدفع (إيصالات InstaPay و Vodafone Cash):
+    // يسمح للعميل برفع صورة الإيصال، والمشرف فقط يمكنه استعراضها ومراجعتها (حماية لخصوصية العملاء)
+    match /payment-proofs/{orderId}/{fileName} {
+      allow read: if isSuperAdmin();
+      allow write: if isValidImage();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. منع أي مسارات أخرى غير مصرح بها
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

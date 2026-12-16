@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // دوال التحقق من الهوية والصلاحيات
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && request.auth.token.role == "super_admin";
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidNonNegativeNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    // 1. المنتجات: قراءة عامة للمتجر، والإنشاء والتعديل والحذف للمشرف فقط
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.slug is string
+        && isValidNonNegativeNumber(request.resource.data.price)
+        && isValidNonNegativeNumber(request.resource.data.stock);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. التصنيفات: قراءة عامة، وإدارة للمشرف فقط
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // 3. مناطق الشحن: قراءة عامة لحساب الشحن في الـ Checkout، وإدارة للمشرف فقط
+    match /shippingZones/{zoneId} {
+      allow read: if true;
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.governorate is string
+        && isValidNonNegativeNumber(request.resource.data.fee);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. إعدادات المتجر العامة (بيانات الدفع، البانر، الشريط العلوي): قراءة عامة، وتعديل للمشرف فقط
+    match /storeSettings/{docId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // 5. الكوبونات: ممنوع قراءتها أو تعديلها من المتصفح لمنع تسريب الأكواد، يتم التحقق منها عبر الخادم فقط
+    match /coupons/{couponId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    // 6. الطلبات: يتم إنشاؤها حصرياً عبر الخادم (Admin SDK) لضمان صحة الأسعار والمخزون
+    // يسمح بالقراءة للمشرف أو لصاحب الطلب فقط
+    match /orders/{orderId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // 7. إثباتات الدفع اليدوي (InstaPay / Vodafone Cash):
+    // يسمح برفع إثبات الدفع مع التحقق من صحة البيانات الأساسية، والمراجعة والتوثيق للمشرف فقط
+    match /paymentSubmissions/{submissionId} {
+      allow read: if isSuperAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if request.resource.data.orderId is string
+        && request.resource.data.method in ["instapay", "vodafone_cash"]
+        && request.resource.data.status == "pending";
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // 8. السجلات المالية (الإيرادات المؤكدة، المعلقة، المرفوضة، COD): سرية للمشرف فقط
+    match /financialTransactions/{txId} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    // 9. سجلات العملاء: سرية للمشرف فقط (أو للعميل لملفه الشخصي إن وجد)
+    match /customers/{customerId} {
+      allow read: if isSuperAdmin() || isOwner(customerId);
+      allow write: if isSuperAdmin();
+    }
+
+    // 10. منع الوصول لأي مجموعات أخرى غير معرفة
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
